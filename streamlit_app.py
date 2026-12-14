@@ -1,13 +1,14 @@
 import streamlit as st
-from app.rag.workflow import ask
+import requests
 from pathlib import Path
+
+API_URL = "http://localhost:8000/api"
 
 LOGO_PATH = Path(__file__).parent / "uploads" / "copilot_logo.webp"
 
 st.set_page_config(page_title="DeskPilot AI",
                    page_icon=str(LOGO_PATH), layout="centered")
 
-# ---------- Look & feel ----------
 st.markdown(
     """
 <style>
@@ -202,30 +203,64 @@ question = st.chat_input(
     "Describe your IT issue...") or st.session_state.pending
 st.session_state.pending = None
 
+
 if question:
-    st.session_state.messages.append({"role": "user", "content": question})
+    st.session_state.messages.append({
+        "role": "user",
+        "content": question
+    })
+
     with st.chat_message("user", avatar="🧑‍💻"):
         st.markdown(question)
 
     with st.chat_message("assistant", avatar=str(LOGO_PATH)):
         try:
             with st.spinner("Searching the knowledge base..."):
-                result = ask(question)
+
+                response = requests.post(
+                    f"{API_URL}/chat",
+                    json={"question": question},
+                    timeout=120
+                )
+
+                response.raise_for_status()
+                result = response.json()
+
             reply = {
                 "role": "assistant",
                 "content": result["answer"],
                 "source": result["source_used"],
                 "citations": result.get("citations", []),
-                "trace": result.get("trace", []),
+                "trace": result.get("trace", [])
             }
-        except Exception as e:
+
+        except requests.exceptions.Timeout:
             reply = {
                 "role": "assistant",
-                "content": f"Something went wrong while processing your question.\n\n`{e}`",
+                "content": "The server took too long to respond. Please try again.",
                 "source": "insufficient_evidence",
                 "citations": [],
-                "trace": [],
+                "trace": []
             }
+
+        except requests.exceptions.RequestException:
+            reply = {
+                "role": "assistant",
+                "content": "Unable to connect to the backend. Please check whether FastAPI is running.",
+                "source": "insufficient_evidence",
+                "citations": [],
+                "trace": []
+            }
+
+        except Exception:
+            reply = {
+                "role": "assistant",
+                "content": "Something went wrong while processing your question.",
+                "source": "insufficient_evidence",
+                "citations": [],
+                "trace": []
+            }
+
         render_assistant(reply)
 
     st.session_state.messages.append(reply)
